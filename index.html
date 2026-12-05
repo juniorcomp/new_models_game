@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Colheita no Pomar</title>
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <div id="game-shell">
+    <!-- HUD SUPERIOR -->
+    <header id="hud" aria-label="Painel do turno">
+      <div class="hud-group">
+        <div class="hud-card clock-card">
+          <span class="hud-label">Turno <span id="hud-weather-badge" class="weather-pill">Manhã</span></span>
+          <span class="hud-value" id="hud-clock">07:00</span>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Meta Caixotes</span>
+          <span class="hud-value" id="hud-crates">0/8 <span class="hud-sub">(0/12)</span></span>
+        </div>
+
+        <div class="hud-card wide">
+          <span class="hud-label">Balaio <span id="hud-basket-text" class="hud-strong">0/12</span></span>
+          <div class="bar-track"><div id="basket-bar" class="bar-fill"></div></div>
+        </div>
+
+        <div class="hud-card wide">
+          <span class="hud-label">Fadiga / Calor <span id="hud-fatigue-text" class="hud-strong">0%</span></span>
+          <div class="bar-track"><div id="fatigue-bar" class="bar-fill"></div></div>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Escada</span>
+          <span class="hud-value" id="hud-ladder">No pomar</span>
+        </div>
+
+        <div class="hud-card">
+          <span class="hud-label">Saldo</span>
+          <span class="hud-value money" id="hud-money">R$ 0,00</span>
+        </div>
+      </div>
+
+      <button id="mute-btn" type="button" title="Alternar som (Tecla M)">🔊 Som</button>
+    </header>
+
+    <!-- ÁREA DO JOGO -->
+    <main id="stage">
+      <canvas id="game" width="640" height="400"></canvas>
+
+      <!-- BANNER DINÂMICO DE CLIMA / EVENTO -->
+      <div id="event-toast" class="event-toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- TELA INICIAL -->
+      <section id="start-overlay" class="overlay">
+        <div class="modal">
+          <div class="title-badge">SIMULAÇÃO DE TRABALHO RURAL</div>
+          <h1>COLHEITA NO POMAR</h1>
+          <p class="subtitle">
+            Gerencie seu esforço das 07:00 às 17:00: colha laranjas maduras, use a escada para o topo das copas, feche caixotes e equilibre pausas na sombra para manter o rendimento.
+          </p>
+
+          <div class="info-grid">
+            <div class="info-box">
+              <strong>Controles</strong>
+              Mover: <span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span> ou <span class="key">Setas</span><br />
+              Agir / Escada: <span class="key">E</span> ou <span class="key">Espaço</span><br />
+              Soltar Escada: <span class="key">Q</span> &nbsp;|&nbsp; Mouse / Toque
+            </div>
+            <div class="info-box">
+              <strong>Dinâmica do Turno</strong>
+              • <strong>Sem carga</strong> você anda ágil; <strong>balaio + escada</strong> pesam e cansam muito.<br />
+              • <strong>Escada</strong> alcança as maduras do topo da copa.<br />
+              • <strong>12 maduras</strong> = 1 caixote (R$ 18,00). Verdes/caídas descontam.<br />
+              • <strong>Sol forte (11h30–14h30)</strong> acelera o calor — hidrate-se!
+            </div>
+          </div>
+
+          <button id="start-btn" class="btn-primary" type="button">Iniciar Turno</button>
+        </div>
+      </section>
+
+      <!-- TELA 1 DO FIM DE TURNO: PONTUAÇÃO & RECORDE DA SESSÃO -->
+      <section id="score-overlay" class="overlay hidden">
+        <div class="modal score-modal">
+          <div id="score-badge" class="report-badge done">Fim de Turno — 17:00</div>
+          <h1>PONTUAÇÃO DO TURNO</h1>
+
+          <div class="score-hero">
+            <div class="score-grade-wrap">
+              <span class="score-mini-label">Desempenho</span>
+              <div id="score-grade" class="score-grade">A</div>
+            </div>
+            <div class="score-main-wrap">
+              <span class="score-mini-label">Saldo Líquido</span>
+              <div id="score-net" class="score-net-value">R$ 0,00</div>
+              <div id="score-crates-line" class="score-subline">0 caixotes fechados</div>
+            </div>
+          </div>
+
+          <div id="record-card" class="record-card">
+            <div class="record-row">
+              <span>🏆 Recorde Máximo da Sessão</span>
+              <strong id="session-best-money">R$ 0,00</strong>
+            </div>
+            <div class="record-sub" id="session-best-detail">Melhor turno: 0 caixotes • Turno #1 da sessão</div>
+            <div id="new-record-pill" class="new-record-pill hidden">★ NOVO RECORDE DA SESSÃO! ★</div>
+          </div>
+
+          <div class="modal-actions">
+            <button id="to-report-btn" class="btn-primary" type="button">Ver Relatório Final →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TELA 2 DO FIM DE TURNO: RELATÓRIO FINAL DETALHADO -->
+      <section id="end-overlay" class="overlay hidden">
+        <div class="modal">
+          <h1>RELATÓRIO FINAL DO DIA</h1>
+          <div id="report-badge" class="report-badge done">Turno Encerrado</div>
+
+          <table class="report-table">
+            <tbody>
+              <tr>
+                <td>Caixotes entregues (meta: 8)</td>
+                <td id="rep-crates">0</td>
+              </tr>
+              <tr>
+                <td>Laranjas maduras entregues</td>
+                <td id="rep-ripe">0</td>
+              </tr>
+              <tr>
+                <td>Laranjas descartadas (verdes / caídas)</td>
+                <td id="rep-bad">0</td>
+              </tr>
+              <tr>
+                <td>Tempo descansado na sombra</td>
+                <td id="rep-rest">0s</td>
+              </tr>
+              <tr>
+                <td>Tempo trabalhando exausto (&gt;75%)</td>
+                <td id="rep-tired">0s</td>
+              </tr>
+              <tr>
+                <td>Ganho bruto</td>
+                <td id="rep-gross">R$ 0,00</td>
+              </tr>
+              <tr>
+                <td>Descontos por descarte</td>
+                <td id="rep-penalty" class="neg">-R$ 0,00</td>
+              </tr>
+              <tr class="total-row">
+                <td>Saldo final líquido</td>
+                <td id="rep-net">R$ 0,00</td>
+              </tr>
+              <tr class="record-row-table">
+                <td>🏆 Recorde máximo da sessão</td>
+                <td id="rep-session-best">R$ 0,00</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <!-- Distribuição visual do tempo no turno -->
+          <div class="shift-breakdown">
+            <div class="breakdown-header">Distribuição do Tempo no Turno</div>
+            <div class="breakdown-bar">
+              <div id="bar-active" class="seg seg-active" title="Trabalhando em bom ritmo"></div>
+              <div id="bar-tired" class="seg seg-tired" title="Trabalhando exausto (>75%)"></div>
+              <div id="bar-rest" class="seg seg-rest" title="Descansando / Hidratando"></div>
+            </div>
+            <div class="breakdown-legend">
+              <span><i class="dot dot-active"></i>Ritmo bom</span>
+              <span><i class="dot dot-tired"></i>Exausto (&gt;75%)</span>
+              <span><i class="dot dot-rest"></i>Sombra / Água</span>
+            </div>
+          </div>
+
+          <p id="rep-insight" class="insight-box"></p>
+
+          <div class="modal-actions">
+            <button id="back-score-btn" class="btn-secondary" type="button">← Pontuação</button>
+            <button id="restart-btn" class="btn-primary" type="button">Jogar Novamente</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer id="footer-bar">
+      <span>
+        <span class="key">WASD</span> / <span class="key">Setas</span> Mover &nbsp;|&nbsp;
+        <span class="key">E</span> / <span class="key">Espaço</span> Colher / Escada / Caixote / Água &nbsp;|&nbsp;
+        <span class="key">Q</span> Soltar Escada &nbsp;|&nbsp;
+        <span class="key">M</span> Som
+      </span>
+      <span>Meta do turno: 8 caixotes (07:00 – 17:00)</span>
+    </footer>
+  </div>
+
+  <script type="module" src="./src/game.js"></script>
+</body>
+</html>
