@@ -168,9 +168,9 @@ export function drawWaterStationProps(ctx, waterCooldown) {
 }
 
 export function drawShadeAwning(ctx) {
-  const rx = 34;
-  const ry = 266;
-  const rw = 112;
+  const rx = SHADE_STATION.x;
+  const ry = SHADE_STATION.y;
+  const rw = SHADE_STATION.w;
 
   // Postes da pérgola
   ctx.fillStyle = '#211308';

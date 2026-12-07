@@ -91,20 +91,20 @@ export function createBackgroundCanvas(hasShadeWater = true) {
     }
   }
 
-  // Corredor principal vertical (Caixotes <-> Sombra/Água)
-  drawDirtRect(78, 92, 36, 206);
+  // Corredor esquerdo descendo da estação de descarga
+  drawDirtRect(78, 92, 34, 174);
   // Pátio da estação de descarga
   drawDirtRect(34, 48, 128, 78);
-  // Pátio do ponto de sombra e água (somente nas fases com sombra/água)
+  // Pátio do ponto de sombra e água no centro inferior (somente nas fases com sombra/água)
   if (hasShadeWater) {
-    drawDirtRect(34, 276, 114, 78);
+    drawDirtRect(SHADE_STATION.x, SHADE_STATION.y + 6, SHADE_STATION.w, SHADE_STATION.h - 14);
   }
   // Trilhas horizontais atravessando as fileiras do pomar
-  drawDirtRect(112, 144, 464, 24);
-  drawDirtRect(112, 258, 464, 24);
-  // Conexões verticais entre as árvores
-  drawDirtRect(306, 94, 22, 224);
-  drawDirtRect(464, 94, 22, 224);
+  drawDirtRect(110, 140, 466, 22);
+  drawDirtRect(78, 244, 498, 22);
+  // Conexões verticais entre as árvores e até a sombra central
+  drawDirtRect(306, 94, 24, 186);
+  drawDirtRect(464, 94, 22, 172);
 
   // 3. Plataforma de tábuas da estação de descarga
   c.fillStyle = '#22150a';
@@ -122,15 +122,17 @@ export function createBackgroundCanvas(hasShadeWater = true) {
   c.strokeRect(40.5, 101.5, 100, 24);
   c.setLineDash([]);
 
-  // 4. Sombra base e piso de pedras do Ponto de Sombra & Água (Fases 2 e 3)
+  // 4. Sombra base e piso de pedras do Ponto de Sombra & Água (Fases 2 e 3, centro inferior)
   if (hasShadeWater) {
+    const sx = SHADE_STATION.x;
+    const sy = SHADE_STATION.y;
     c.fillStyle = 'rgba(15, 34, 15, 0.40)';
-    c.fillRect(30, 264, 118, 98);
+    c.fillRect(sx - 4, sy - 2, SHADE_STATION.w + 8, SHADE_STATION.h + 4);
     // Lajotas sob o galão e o banco
     c.fillStyle = '#737970';
-    c.fillRect(46, 282, 84, 34);
-    for (let lx = 48; lx < 126; lx += 16) {
-      for (let ly = 284; ly < 312; ly += 15) {
+    c.fillRect(sx + 12, sy + 16, 84, 34);
+    for (let lx = sx + 14; lx < sx + 92; lx += 16) {
+      for (let ly = sy + 18; ly < sy + 46; ly += 15) {
         c.fillStyle = '#9aa195';
         c.fillRect(lx, ly, 14, 13);
         c.fillStyle = '#b4bbb0';

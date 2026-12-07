@@ -84,23 +84,23 @@ export const CRATE_STATION = {
   solid: { x: 34, y: 42, w: 112, h: 56 }
 };
 
-// Ponto de Sombra e Água (Canto inferior esquerdo — pérgola, banco e galão)
+// Ponto de Sombra e Água (Parte central inferior — pérgola, banco e galão)
 export const SHADE_STATION = {
-  x: 34, y: 266, w: 112, h: 96,
-  shadeRect: { x: 30, y: 262, w: 120, h: 104 },
-  jugX: 70, jugY: 298,
-  interactX: 78, interactY: 320, interactR: 44,
-  solid: { x: 50, y: 282, w: 38, h: 24 }
+  x: 264, y: 274, w: 112, h: 92,
+  shadeRect: { x: 260, y: 270, w: 120, h: 98 },
+  jugX: 300, jugY: 306,
+  interactX: 308, interactY: 328, interactR: 44,
+  solid: { x: 280, y: 290, w: 38, h: 24 }
 };
 
 // Posição inicial da escada (encostada perto da estação de caixotes)
 export const LADDER_START = { x: 162, y: 84 };
 
-// 9 Laranjeiras bem distribuídas pelo pomar (3 fileiras orgânicas)
+// 9 Laranjeiras bem distribuídas pelo pomar (deixando o centro inferior livre para Água & Sombra)
 export const TREE_LAYOUT = [
   { x: 230, y: 92  }, { x: 386, y: 84  }, { x: 542, y: 94  },
-  { x: 244, y: 206 }, { x: 398, y: 196 }, { x: 550, y: 208 },
-  { x: 234, y: 320 }, { x: 390, y: 312 }, { x: 540, y: 322 }
+  { x: 176, y: 196 }, { x: 358, y: 184 }, { x: 540, y: 196 },
+  { x: 118, y: 312 }, { x: 452, y: 314 }, { x: 556, y: 318 }
 ];
 
 // Slots relativos na copa de cada laranjeira
