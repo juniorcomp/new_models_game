@@ -11,6 +11,11 @@
     <!-- HUD SUPERIOR -->
     <header id="hud" aria-label="Painel do turno">
       <div class="hud-group">
+        <div class="hud-card phase-card">
+          <span class="hud-label">Etapa</span>
+          <span class="hud-value" id="hud-phase">Fase 1/3</span>
+        </div>
+
         <div class="hud-card clock-card">
           <span class="hud-label">Turno <span id="hud-weather-badge" class="weather-pill">Manhã</span></span>
           <span class="hud-value" id="hud-clock">07:00</span>
@@ -18,7 +23,7 @@
 
         <div class="hud-card">
           <span class="hud-label">Meta Caixotes</span>
-          <span class="hud-value" id="hud-crates">0/8 <span class="hud-sub">(0/12)</span></span>
+          <span class="hud-value" id="hud-crates">0/6 <span class="hud-sub">(0/12)</span></span>
         </div>
 
         <div class="hud-card wide">
@@ -34,6 +39,11 @@
         <div class="hud-card">
           <span class="hud-label">Escada</span>
           <span class="hud-value" id="hud-ladder">No pomar</span>
+        </div>
+
+        <div class="hud-card hidden" id="hud-cart-card">
+          <span class="hud-label">Carrinho</span>
+          <span class="hud-value" id="hud-cart">0/24</span>
         </div>
 
         <div class="hud-card">
@@ -55,29 +65,47 @@
       <!-- TELA INICIAL -->
       <section id="start-overlay" class="overlay">
         <div class="modal">
-          <div class="title-badge">SIMULAÇÃO DE TRABALHO RURAL</div>
+          <div class="title-badge">SIMULAÇÃO DE TRABALHO RURAL • 3 FASES</div>
           <h1>COLHEITA NO POMAR</h1>
           <p class="subtitle">
-            Gerencie seu esforço das 07:00 às 17:00: colha laranjas maduras, use a escada para o topo das copas, feche caixotes e equilibre pausas na sombra para manter o rendimento.
+            Experimente como condições de trabalho e ferramentas mudam o rendimento — e como as metas sobem junto!
           </p>
+
+          <!-- Seletor de Fases -->
+          <div class="phase-selector" id="phase-selector">
+            <button type="button" class="phase-opt active" data-phase="0">
+              <span class="phase-opt-title">Fase 1 • Sol Aberto</span>
+              <span class="phase-opt-desc">Sem sombra nem água</span>
+              <span class="phase-opt-meta">Passar: 72 laranjas (6 cx)</span>
+            </button>
+            <button type="button" class="phase-opt" data-phase="1">
+              <span class="phase-opt-title">Fase 2 • Sombra &amp; Água</span>
+              <span class="phase-opt-desc">+ Abrigo e hidratação</span>
+              <span class="phase-opt-meta">Passar: 96 laranjas (8 cx)</span>
+            </button>
+            <button type="button" class="phase-opt" data-phase="2">
+              <span class="phase-opt-title">Fase 3 • Carrinho</span>
+              <span class="phase-opt-desc">+ Carrinho (2 balaios / 24)</span>
+              <span class="phase-opt-meta">Passar: 144 laranjas (12 cx)</span>
+            </button>
+          </div>
 
           <div class="info-grid">
             <div class="info-box">
               <strong>Controles</strong>
               Mover: <span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span> ou <span class="key">Setas</span><br />
-              Agir / Escada: <span class="key">E</span> ou <span class="key">Espaço</span><br />
-              Soltar Escada: <span class="key">Q</span> &nbsp;|&nbsp; Mouse / Toque
+              Agir / Colher / Descarregar: <span class="key">E</span> ou <span class="key">Espaço</span><br />
+              Soltar Escada: <span class="key">Q</span> &nbsp;|&nbsp; Empurrar Carrinho: <span class="key">R</span>
             </div>
             <div class="info-box">
               <strong>Dinâmica do Turno</strong>
               • <strong>Sem carga</strong> você anda ágil; <strong>balaio + escada</strong> pesam e cansam muito.<br />
               • <strong>Escada</strong> alcança as maduras do topo da copa.<br />
-              • <strong>12 maduras</strong> = 1 caixote (R$ 18,00). Verdes/caídas descontam.<br />
-              • <strong>Sol forte (11h30–14h30)</strong> acelera o calor — hidrate-se!
+              • <strong>Carrinho (Fase 3)</strong>: coloque até 24 laranjas (<span class="key">E</span>) e empurre (<span class="key">R</span>)!
             </div>
           </div>
 
-          <button id="start-btn" class="btn-primary" type="button">Iniciar Turno</button>
+          <button id="start-btn" class="btn-primary" type="button">Iniciar Fase 1</button>
         </div>
       </section>
 
@@ -98,6 +126,8 @@
               <div id="score-crates-line" class="score-subline">0 caixotes fechados</div>
             </div>
           </div>
+
+          <div id="score-req-banner" class="req-banner fail">Requisito para passar: 0/72 laranjas</div>
 
           <div id="record-card" class="record-card">
             <div class="record-row">
@@ -123,11 +153,11 @@
           <table class="report-table">
             <tbody>
               <tr>
-                <td>Caixotes entregues (meta: 8)</td>
+                <td id="rep-crates-label">Caixotes entregues (meta: 6)</td>
                 <td id="rep-crates">0</td>
               </tr>
               <tr>
-                <td>Laranjas maduras entregues</td>
+                <td id="rep-ripe-label">Laranjas maduras entregues (req: 72)</td>
                 <td id="rep-ripe">0</td>
               </tr>
               <tr>
@@ -180,7 +210,9 @@
 
           <div class="modal-actions">
             <button id="back-score-btn" class="btn-secondary" type="button">← Pontuação</button>
-            <button id="restart-btn" class="btn-primary" type="button">Jogar Novamente</button>
+            <button id="choose-phase-btn" class="btn-secondary" type="button">Fases</button>
+            <button id="restart-btn" class="btn-secondary" type="button">Repetir Fase</button>
+            <button id="next-phase-btn" class="btn-primary" type="button">Próxima Fase →</button>
           </div>
         </div>
       </section>
@@ -189,11 +221,12 @@
     <footer id="footer-bar">
       <span>
         <span class="key">WASD</span> / <span class="key">Setas</span> Mover &nbsp;|&nbsp;
-        <span class="key">E</span> / <span class="key">Espaço</span> Colher / Escada / Caixote / Água &nbsp;|&nbsp;
+        <span class="key">E</span> / <span class="key">Espaço</span> Agir &nbsp;|&nbsp;
         <span class="key">Q</span> Soltar Escada &nbsp;|&nbsp;
+        <span class="key">R</span> Carrinho (Fase 3) &nbsp;|&nbsp;
         <span class="key">M</span> Som
       </span>
-      <span>Meta do turno: 8 caixotes (07:00 – 17:00)</span>
+      <span id="footer-goal">Fase 1/3 • Meta: 6 caixotes (07:00 – 17:00)</span>
     </footer>
   </div>
 

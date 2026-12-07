@@ -96,6 +96,17 @@ export const SoundFX = {
   tooHigh() {
     playTone(280, 0.09, 'sine', 0.07, 0.00, 210);
   },
+  cartLoad() {
+    playTone(340, 0.06, 'triangle', 0.10, 0.00, 480);
+    playTone(460, 0.08, 'sine', 0.08, 0.05, 580);
+  },
+  cartGrab(pushing) {
+    if (pushing) {
+      playTone(180, 0.07, 'triangle', 0.09, 0.00, 240);
+    } else {
+      playTone(220, 0.07, 'triangle', 0.09, 0.00, 150);
+    }
+  },
   weatherCue(isHot) {
     if (isHot) {
       playTone(392, 0.14, 'sine', 0.05, 0, 330);

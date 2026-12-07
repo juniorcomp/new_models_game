@@ -23,7 +23,7 @@ function seededRandom(seed) {
 // =========================================================================
 // CONSTRUÇÃO DO FUNDO ESTÁTICO (OFFSCREEN CANVAS)
 // =========================================================================
-export function createBackgroundCanvas() {
+export function createBackgroundCanvas(hasShadeWater = true) {
   const bg = document.createElement('canvas');
   bg.width = W;
   bg.height = H;
@@ -95,8 +95,10 @@ export function createBackgroundCanvas() {
   drawDirtRect(78, 92, 36, 206);
   // Pátio da estação de descarga
   drawDirtRect(34, 48, 128, 78);
-  // Pátio do ponto de sombra e água
-  drawDirtRect(34, 276, 114, 78);
+  // Pátio do ponto de sombra e água (somente nas fases com sombra/água)
+  if (hasShadeWater) {
+    drawDirtRect(34, 276, 114, 78);
+  }
   // Trilhas horizontais atravessando as fileiras do pomar
   drawDirtRect(112, 144, 464, 24);
   drawDirtRect(112, 258, 464, 24);
@@ -120,18 +122,20 @@ export function createBackgroundCanvas() {
   c.strokeRect(40.5, 101.5, 100, 24);
   c.setLineDash([]);
 
-  // 4. Sombra base e piso de pedras do Ponto de Sombra & Água
-  c.fillStyle = 'rgba(15, 34, 15, 0.40)';
-  c.fillRect(30, 264, 118, 98);
-  // Lajotas sob o galão e o banco
-  c.fillStyle = '#737970';
-  c.fillRect(46, 282, 84, 34);
-  for (let lx = 48; lx < 126; lx += 16) {
-    for (let ly = 284; ly < 312; ly += 15) {
-      c.fillStyle = '#9aa195';
-      c.fillRect(lx, ly, 14, 13);
-      c.fillStyle = '#b4bbb0';
-      c.fillRect(lx, ly, 14, 2);
+  // 4. Sombra base e piso de pedras do Ponto de Sombra & Água (Fases 2 e 3)
+  if (hasShadeWater) {
+    c.fillStyle = 'rgba(15, 34, 15, 0.40)';
+    c.fillRect(30, 264, 118, 98);
+    // Lajotas sob o galão e o banco
+    c.fillStyle = '#737970';
+    c.fillRect(46, 282, 84, 34);
+    for (let lx = 48; lx < 126; lx += 16) {
+      for (let ly = 284; ly < 312; ly += 15) {
+        c.fillStyle = '#9aa195';
+        c.fillRect(lx, ly, 14, 13);
+        c.fillStyle = '#b4bbb0';
+        c.fillRect(lx, ly, 14, 2);
+      }
     }
   }
 
@@ -259,7 +263,7 @@ export function updateAmbientLife(ambient, dt, breezeActive) {
 // =========================================================================
 // COLISÕES E ZONA DE SOMBRA
 // =========================================================================
-export function isBlocked(nx, ny, trees) {
+export function isBlocked(nx, ny, trees, hasShadeWater = true) {
   if (nx < PLAY_BOUNDS.left || nx > PLAY_BOUNDS.right || ny < PLAY_BOUNDS.top || ny > PLAY_BOUNDS.bottom) {
     return true;
   }
@@ -271,10 +275,12 @@ export function isBlocked(nx, ny, trees) {
     return true;
   }
 
-  // Mesa do galão de água
-  const ws = SHADE_STATION.solid;
-  if (nx + pr > ws.x && nx - pr < ws.x + ws.w && ny + pr > ws.y && ny - pr < ws.y + ws.h) {
-    return true;
+  // Mesa do galão de água (apenas quando existe na fase)
+  if (hasShadeWater) {
+    const ws = SHADE_STATION.solid;
+    if (nx + pr > ws.x && nx - pr < ws.x + ws.w && ny + pr > ws.y && ny - pr < ws.y + ws.h) {
+      return true;
+    }
   }
 
   // Troncos das laranjeiras
@@ -286,7 +292,8 @@ export function isBlocked(nx, ny, trees) {
   return false;
 }
 
-export function isInShade(x, y) {
+export function isInShade(x, y, hasShadeWater = true) {
+  if (!hasShadeWater) return false;
   const r = SHADE_STATION.shadeRect;
   return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 }

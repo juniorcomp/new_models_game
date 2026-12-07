@@ -4,7 +4,8 @@
 
 import {
   W, H, SHIFT_REAL_SECONDS, SHIFT_START_HOUR, SHIFT_END_HOUR,
-  CRATE_GOAL, BASKET_MAX, ORANGES_PER_CRATE,
+  BASKET_MAX, CART_MAX, ORANGES_PER_CRATE, TREE_REGROW_RATE,
+  PHASES, CART_START, CART_PUSH_SPEED_MULT,
   VALUE_PER_RIPE, PENALTY_GREEN, PENALTY_ROTTEN,
   BASE_SPEED, MIN_SPEED_FACTOR, LADDER_SPEED_MULT,
   BASE_HARVEST_TIME, TIRED_HARVEST_MULT,
@@ -19,7 +20,7 @@ import {
 } from './world.js';
 import {
   drawCrateStation, drawWaterStationProps, drawShadeAwning,
-  drawOrangeTree, drawFallenOrange, drawGroundLadder,
+  drawOrangeTree, drawFallenOrange, drawGroundLadder, drawCart,
   drawPlayer, drawFlyingFruits, drawAmbientOverlays,
   drawProgressBars, drawLightingAndVignette
 } from './sprites.js';
@@ -31,6 +32,7 @@ const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 
+const hudPhase = document.getElementById('hud-phase');
 const hudClock = document.getElementById('hud-clock');
 const hudWeatherBadge = document.getElementById('hud-weather-badge');
 const hudCrates = document.getElementById('hud-crates');
@@ -39,9 +41,12 @@ const basketBar = document.getElementById('basket-bar');
 const hudFatigueText = document.getElementById('hud-fatigue-text');
 const fatigueBar = document.getElementById('fatigue-bar');
 const hudLadder = document.getElementById('hud-ladder');
+const hudCartCard = document.getElementById('hud-cart-card');
+const hudCart = document.getElementById('hud-cart');
 const hudMoney = document.getElementById('hud-money');
 const muteBtn = document.getElementById('mute-btn');
 const eventToast = document.getElementById('event-toast');
+const footerGoal = document.getElementById('footer-goal');
 
 const startOverlay = document.getElementById('start-overlay');
 const scoreOverlay = document.getElementById('score-overlay');
@@ -49,7 +54,10 @@ const endOverlay = document.getElementById('end-overlay');
 const startBtn = document.getElementById('start-btn');
 const toReportBtn = document.getElementById('to-report-btn');
 const backScoreBtn = document.getElementById('back-score-btn');
+const choosePhaseBtn = document.getElementById('choose-phase-btn');
 const restartBtn = document.getElementById('restart-btn');
+const nextPhaseBtn = document.getElementById('next-phase-btn');
+const phaseButtons = Array.from(document.querySelectorAll('.phase-opt'));
 
 // =========================================================================
 // UTILITÁRIOS DE FORMATAÇÃO
@@ -68,9 +76,14 @@ function formatRestTime(sec) {
 }
 
 // =========================================================================
-// ESTADO GLOBAL
+// ESTADO GLOBAL & FASES
 // =========================================================================
-const bgCanvas = createBackgroundCanvas();
+let currentPhaseIdx = 0;
+function getPhase() {
+  return PHASES[currentPhaseIdx];
+}
+
+let bgCanvas = createBackgroundCanvas(getPhase().hasShadeWater);
 const ambient = createAmbientLife();
 
 let gameState = 'start'; // 'start' | 'playing' | 'ended'
@@ -79,28 +92,44 @@ let animTime = 0;
 let screenShake = 0;
 let goalCelebrated = false;
 
-// Recorde máximo da sessão atual (persiste na aba via sessionStorage)
-const SESSION_KEY = 'colheita_pomar_session_best_v1';
-let sessionRecord = loadSessionRecord();
+// Recorde máximo da sessão por fase + fases desbloqueadas (sessionStorage)
+const SESSION_KEY = 'colheita_pomar_session_phases_v2';
+const UNLOCK_KEY = 'colheita_pomar_unlocked_phase_v1';
+let sessionRecords = loadSessionRecords();
+let highestUnlockedIdx = loadUnlockedPhaseIdx();
 
-function loadSessionRecord() {
+function loadUnlockedPhaseIdx() {
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        bestNet: Number(parsed.bestNet) || 0,
-        bestCrates: Number(parsed.bestCrates) || 0,
-        shiftsPlayed: Number(parsed.shiftsPlayed) || 0
-      };
-    }
+    const v = Number(sessionStorage.getItem(UNLOCK_KEY));
+    if (Number.isFinite(v)) return clamp(v, 0, PHASES.length - 1);
   } catch (_) {}
-  return { bestNet: 0, bestCrates: 0, shiftsPlayed: 0 };
+  return 0;
 }
 
-function saveSessionRecord() {
+function saveUnlockedPhaseIdx() {
   try {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(sessionRecord));
+    sessionStorage.setItem(UNLOCK_KEY, String(highestUnlockedIdx));
+  } catch (_) {}
+}
+
+function loadSessionRecords() {
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    if (raw) return JSON.parse(raw) || {};
+  } catch (_) {}
+  return {};
+}
+
+function getPhaseRecord(phaseId) {
+  if (!sessionRecords[phaseId]) {
+    sessionRecords[phaseId] = { bestNet: 0, bestCrates: 0, shiftsPlayed: 0 };
+  }
+  return sessionRecords[phaseId];
+}
+
+function saveSessionRecords() {
+  try {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(sessionRecords));
   } catch (_) {}
 }
 
@@ -120,6 +149,7 @@ const player = {
   moveTarget: null, fullAlerted: false
 };
 const ladder = { x: LADDER_START.x, y: LADDER_START.y, carried: false };
+const cart = { x: CART_START.x, y: CART_START.y, dir: 'right', pushing: false, items: [] };
 
 let trees = [];
 let fallenFruits = [];
@@ -140,9 +170,40 @@ function showToast(msg, duration = 3.2) {
 }
 
 // =========================================================================
-// INICIALIZAÇÃO DO TURNO
+// INICIALIZAÇÃO DO TURNO (CONFORME FASE ATUAL)
 // =========================================================================
+function refreshPhaseSelector() {
+  phaseButtons.forEach((btn, i) => {
+    const phase = PHASES[i];
+    const completed = i < highestUnlockedIdx;
+    btn.classList.toggle('active', i === currentPhaseIdx);
+    btn.classList.remove('locked');
+    btn.disabled = false;
+    const titleEl = btn.querySelector('.phase-opt-title');
+    if (titleEl) {
+      const cleanName = phase.id === 1
+        ? 'Fase 1 • Sol Aberto'
+        : (phase.id === 2 ? 'Fase 2 • Sombra & Água' : 'Fase 3 • Carrinho');
+      titleEl.textContent = completed ? `✔ ${cleanName}` : cleanName;
+    }
+    const metaEl = btn.querySelector('.phase-opt-meta');
+    if (metaEl) {
+      metaEl.textContent = `Passar: ${phase.requiredOranges} laranjas (${phase.goal} cx)`;
+    }
+  });
+  startBtn.textContent = `Iniciar Fase ${PHASES[currentPhaseIdx].id}`;
+}
+
+function selectPhase(idx) {
+  currentPhaseIdx = clamp(idx, 0, PHASES.length - 1);
+  refreshPhaseSelector();
+  initShift();
+}
+
 function initShift() {
+  const phase = getPhase();
+  bgCanvas = createBackgroundCanvas(phase.hasShadeWater);
+
   elapsed = 0;
   screenShake = 0;
   goalCelebrated = false;
@@ -185,6 +246,14 @@ function initShift() {
   ladder.x = LADDER_START.x;
   ladder.y = LADDER_START.y;
   ladder.carried = false;
+
+  cart.x = CART_START.x;
+  cart.y = CART_START.y;
+  cart.dir = 'right';
+  cart.pushing = false;
+  cart.items = [];
+
+  hudCartCard.classList.toggle('hidden', !phase.hasCart);
 
   particles = [];
   floatTexts = [];
@@ -266,7 +335,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (code === 'KeyQ' && !keys[code] && gameState === 'playing') {
-    dropLadder();
+    if (ladder.carried) dropLadder();
+    else if (cart.pushing) togglePushCart();
+    return;
+  }
+  if (code === 'KeyR' && !keys[code] && gameState === 'playing') {
+    if (getPhase().hasCart) togglePushCart();
     return;
   }
   if ((code === 'KeyE' || code === 'Space') && !keys[code]) {
@@ -307,15 +381,27 @@ function toggleMuteUI() {
 }
 muteBtn.addEventListener('click', () => { SoundFX.unlock(); toggleMuteUI(); });
 
-startBtn.addEventListener('click', () => {
-  SoundFX.unlock();
+phaseButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    SoundFX.unlock();
+    selectPhase(Number(btn.dataset.phase) || 0);
+  });
+});
+
+function startCurrentPhase() {
+  const phase = getPhase();
   startOverlay.classList.add('hidden');
   scoreOverlay.classList.add('hidden');
   endOverlay.classList.add('hidden');
   initShift();
   gameState = 'playing';
   SoundFX.shiftBell(false);
-  showToast('☀ Bom dia! Turno iniciado — 07:00', 2.8);
+  showToast(`☀ ${phase.name} — Meta: ${phase.goal} caixotes!`, 3.4);
+}
+
+startBtn.addEventListener('click', () => {
+  SoundFX.unlock();
+  startCurrentPhase();
 });
 
 toReportBtn.addEventListener('click', () => {
@@ -330,14 +416,26 @@ backScoreBtn.addEventListener('click', () => {
   scoreOverlay.classList.remove('hidden');
 });
 
-restartBtn.addEventListener('click', () => {
+choosePhaseBtn.addEventListener('click', () => {
   SoundFX.unlock();
   scoreOverlay.classList.add('hidden');
   endOverlay.classList.add('hidden');
-  initShift();
-  gameState = 'playing';
-  SoundFX.shiftBell(false);
-  showToast('☀ Novo turno iniciado — 07:00', 2.6);
+  refreshPhaseSelector();
+  startOverlay.classList.remove('hidden');
+  gameState = 'start';
+});
+
+restartBtn.addEventListener('click', () => {
+  SoundFX.unlock();
+  startCurrentPhase();
+});
+
+nextPhaseBtn.addEventListener('click', () => {
+  SoundFX.unlock();
+  if (currentPhaseIdx < PHASES.length - 1 && currentPhaseIdx + 1 <= highestUnlockedIdx) {
+    selectPhase(currentPhaseIdx + 1);
+    startCurrentPhase();
+  }
 });
 
 // =========================================================================
@@ -377,6 +475,9 @@ function dropLadder() {
 
 function pickupLadder() {
   if (ladder.carried) return;
+  if (cart.pushing) {
+    cart.pushing = false;
+  }
   ladder.carried = true;
   SoundFX.ladderPickup();
   spawnParticles(ladder.x, ladder.y, '#c99356', 6, 22);
@@ -384,12 +485,56 @@ function pickupLadder() {
   updateHUD();
 }
 
+function togglePushCart() {
+  if (!getPhase().hasCart) return;
+  if (cart.pushing) {
+    cart.pushing = false;
+    SoundFX.cartGrab(false);
+    addFloatText(cart.x, cart.y - 20, 'Carrinho estacionado', '#e8cfa0');
+    updateHUD();
+    return;
+  }
+  if (dist(player.x, player.y, cart.x, cart.y) <= 38) {
+    if (ladder.carried) dropLadder();
+    cart.pushing = true;
+    SoundFX.cartGrab(true);
+    addFloatText(player.x, player.y - 28, 'Empurrando carrinho!', '#ffd166');
+    updateHUD();
+  }
+}
+
+function loadBasketIntoCart() {
+  if (!getPhase().hasCart) return;
+  const space = CART_MAX - cart.items.length;
+  if (space <= 0) {
+    SoundFX.basketFull();
+    addFloatText(cart.x, cart.y - 22, 'Carrinho cheio (24/24)!', '#ff9f43');
+    return;
+  }
+  if (player.basket.length === 0) return;
+
+  const moved = player.basket.splice(0, space);
+  for (let i = 0; i < Math.min(moved.length, 5); i++) {
+    spawnFlyingFruit(player.x, player.y - 14, cart.x, cart.y - 8, moved[i], 18);
+  }
+  cart.items.push(...moved);
+  player.fullAlerted = false;
+  SoundFX.cartLoad();
+  spawnParticles(cart.x, cart.y - 6, '#ff9f1c', 7, 24);
+  addFloatText(cart.x, cart.y - 22, `+${moved.length} no carrinho (${cart.items.length}/${CART_MAX})`, '#9be564');
+  updateHUD();
+}
+
 function findNearestInteractable() {
+  const phase = getPhase();
   if (dist(player.x, player.y, CRATE_STATION.interactX, CRATE_STATION.interactY) <= CRATE_STATION.interactR) {
     return { type: 'crates' };
   }
-  if (dist(player.x, player.y, SHADE_STATION.interactX, SHADE_STATION.interactY) <= SHADE_STATION.interactR) {
+  if (phase.hasShadeWater && dist(player.x, player.y, SHADE_STATION.interactX, SHADE_STATION.interactY) <= SHADE_STATION.interactR) {
     return { type: 'water' };
+  }
+  if (phase.hasCart && !cart.pushing && dist(player.x, player.y, cart.x, cart.y) <= 34) {
+    return { type: 'cart' };
   }
   if (!ladder.carried && dist(player.x, player.y, ladder.x, ladder.y) <= 30) {
     return { type: 'ladder' };
@@ -446,13 +591,19 @@ function update(dt) {
     return;
   }
 
+  const phase = getPhase();
   const gameHour = getCurrentGameHour();
   const isPeakHeat = gameHour >= 11.5 && gameHour <= 14.5;
 
   if (isPeakHeat && !peakHeatAnnounced) {
     peakHeatAnnounced = true;
     SoundFX.weatherCue(true);
-    showToast('🔥 Sol a pino! O calor acelera a fadiga — hidrate-se!', 4.2);
+    showToast(
+      phase.hasShadeWater
+        ? '🔥 Sol a pino! O calor acelera a fadiga — hidrate-se!'
+        : '🔥 Sol a pino! Sem sombra nem água, o cansaço aperta!',
+      4.2
+    );
   }
   if (gameHour >= 15.0 && !sunsetAnnounced) {
     sunsetAnnounced = true;
@@ -520,9 +671,11 @@ function update(dt) {
   const loadRatio = player.basket.length / BASKET_MAX;
   const basketFactor = 1 - loadRatio * (1 - MIN_SPEED_FACTOR);
   const ladderFactor = ladder.carried ? LADDER_SPEED_MULT : 1;
+  const cartRatio = cart.items.length / CART_MAX;
+  const cartFactor = cart.pushing ? (CART_PUSH_SPEED_MULT * (1 - cartRatio * 0.14)) : 1;
   const overloadPenalty = (ladder.carried && loadRatio > 0.25) ? (1 - loadRatio * 0.22) : 1;
   const tiredSpeedFactor = player.fatigue > 85 ? 0.88 : 1;
-  const weightFactor = basketFactor * ladderFactor * overloadPenalty * tiredSpeedFactor;
+  const weightFactor = basketFactor * ladderFactor * cartFactor * overloadPenalty * tiredSpeedFactor;
   const moveSpeed = BASE_SPEED * weightFactor;
 
   player.moving = (mx !== 0 || my !== 0);
@@ -534,8 +687,17 @@ function update(dt) {
     }
     const stepX = mx * moveSpeed * dt;
     const stepY = my * moveSpeed * dt;
-    if (!isBlocked(player.x + stepX, player.y, trees)) player.x += stepX;
-    if (!isBlocked(player.x, player.y + stepY, trees)) player.y += stepY;
+    if (!isBlocked(player.x + stepX, player.y, trees, phase.hasShadeWater)) player.x += stepX;
+    if (!isBlocked(player.x, player.y + stepY, trees, phase.hasShadeWater)) player.y += stepY;
+
+    // Se estiver empurrando o carrinho, posiciona-o à frente do catador
+    if (cart.pushing) {
+      const offX = player.dir === 'right' ? 20 : (player.dir === 'left' ? -20 : 0);
+      const offY = player.dir === 'down' ? 14 : (player.dir === 'up' ? -14 : 3);
+      cart.x = clamp(player.x + offX, PLAY_BOUNDS.left + 8, PLAY_BOUNDS.right - 8);
+      cart.y = clamp(player.y + offY, PLAY_BOUNDS.top + 8, PLAY_BOUNDS.bottom - 8);
+      cart.dir = player.dir;
+    }
 
     player.walkPhase += dt * (9.0 * weightFactor);
     if (Math.random() < dt * 5) {
@@ -549,9 +711,9 @@ function update(dt) {
   }
 
   // 5. Fadiga / Calor / Sombra
-  const inShade = isInShade(player.x, player.y);
+  const inShade = isInShade(player.x, player.y, phase.hasShadeWater);
   const shiftProgress = elapsed / SHIFT_REAL_SECONDS;
-  let sunIntensity = 0.82 + 0.50 * Math.sin(shiftProgress * Math.PI);
+  let sunIntensity = (0.82 + 0.50 * Math.sin(shiftProgress * Math.PI)) * phase.heatMult;
   if (isPeakHeat) sunIntensity *= 1.18;
   if (breezeActive) sunIntensity *= 0.65;
 
@@ -562,7 +724,8 @@ function update(dt) {
     let rise = 0.72 * sunIntensity;
     if (player.moving) {
       const overloadFatigue = (ladder.carried && loadRatio > 0.35) ? (loadRatio * 1.40) : 0;
-      rise += (1.25 + loadRatio * 1.45 + (ladder.carried ? 0.90 : 0) + overloadFatigue) * sunIntensity;
+      const cartEffort = cart.pushing ? (0.35 + cartRatio * 0.45) : 0;
+      rise += (1.25 + loadRatio * 1.45 + (ladder.carried ? 0.90 : 0) + overloadFatigue + cartEffort) * sunIntensity;
     }
     if (player.harvestProgress > 0) {
       rise += (1.65 + (player.harvestUsingLadder ? 0.45 : 0)) * sunIntensity;
@@ -583,16 +746,25 @@ function update(dt) {
       handleUnloadCrates();
     } else if (near.type === 'water' && actionTrigger) {
       handleDrinkWater();
+    } else if (near.type === 'cart' && actionTrigger) {
+      if (player.basket.length > 0 && cart.items.length < CART_MAX) {
+        loadBasketIntoCart();
+      } else {
+        togglePushCart();
+      }
     } else if (near.type === 'ladder' && actionTrigger) {
       pickupLadder();
     } else if (near.type === 'tree') {
+      if (cart.pushing) cart.pushing = false;
       handleHarvestTree(near.target, dt, actionTrigger);
     } else if (near.type === 'fallen') {
+      if (cart.pushing) cart.pushing = false;
       handlePickFallen(near.target, dt);
     }
   } else {
-    if (!near && actionTrigger && ladder.carried) {
-      dropLadder();
+    if (!near && actionTrigger) {
+      if (cart.pushing) togglePushCart();
+      else if (ladder.carried) dropLadder();
     }
     player.harvestProgress = 0;
     player.harvestTarget = null;
@@ -605,10 +777,15 @@ function update(dt) {
 }
 
 function updateTrees(dt) {
+  const regrowDt = dt * TREE_REGROW_RATE; // +20% mais rápido para reaparecer e amadurecer
   for (const t of trees) {
     if (t.shake > 0) t.shake = Math.max(0, t.shake - dt * 5);
     for (const s of t.slots) {
-      s.timer -= dt;
+      if (s.state === 'empty' || s.state === 'green') {
+        s.timer -= regrowDt;
+      } else {
+        s.timer -= dt;
+      }
       if (s.timer <= 0) {
         if (s.state === 'empty') {
           s.state = 'green';
@@ -758,21 +935,29 @@ function handlePickFallen(fruit, dt) {
 }
 
 function handleUnloadCrates() {
-  if (player.basket.length === 0) {
+  const phase = getPhase();
+  const cartNearStation = phase.hasCart && (cart.pushing || dist(cart.x, cart.y, CRATE_STATION.interactX, CRATE_STATION.interactY) <= 68);
+  const deliverItems = [...player.basket];
+  if (cartNearStation && cart.items.length > 0) {
+    deliverItems.push(...cart.items);
+    cart.items = [];
+  }
+
+  if (deliverItems.length === 0) {
     addFloatText(player.x, player.y - 26, 'Balaio vazio', '#d9cbb3');
     return;
   }
 
   let ripe = 0, green = 0, rotten = 0;
-  const sampleCount = Math.min(player.basket.length, 6);
+  const sampleCount = Math.min(deliverItems.length, 8);
   for (let i = 0; i < sampleCount; i++) {
     spawnFlyingFruit(
       player.x, player.y - 14,
-      CRATE_STATION.interactX + (i - 2) * 5, CRATE_STATION.y + 32,
-      player.basket[i], 24 + i * 2
+      CRATE_STATION.interactX + (i - 3) * 5, CRATE_STATION.y + 32,
+      deliverItems[i], 24 + i * 2
     );
   }
-  for (const item of player.basket) {
+  for (const item of deliverItems) {
     if (item === 'ripe') ripe++;
     else if (item === 'green') green++;
     else rotten++;
@@ -801,9 +986,9 @@ function handleUnloadCrates() {
   spawnParticles(CRATE_STATION.interactX, CRATE_STATION.y + 34, '#ff9f1c', 10, 34);
 
   if (newlyClosed > 0) {
-    screenShake = 3.2;
-    spawnParticles(CRATE_STATION.interactX, CRATE_STATION.y + 24, '#ffd166', 10, 44);
-    addFloatText(CRATE_STATION.interactX, CRATE_STATION.y + 12, `+${newlyClosed} Caixote! +${formatBRL(gross)}`, '#9be564');
+    screenShake = newlyClosed >= 2 ? 4.5 : 3.2;
+    spawnParticles(CRATE_STATION.interactX, CRATE_STATION.y + 24, '#ffd166', 12, 46);
+    addFloatText(CRATE_STATION.interactX, CRATE_STATION.y + 12, `+${newlyClosed} Caixote${newlyClosed > 1 ? 's' : ''}! +${formatBRL(gross)}`, '#9be564');
   } else if (ripe > 0) {
     addFloatText(CRATE_STATION.interactX, CRATE_STATION.y + 12, `+${ripe} boas (+${formatBRL(gross)})`, '#ffd166');
   }
@@ -811,10 +996,13 @@ function handleUnloadCrates() {
     addFloatText(CRATE_STATION.interactX, CRATE_STATION.y + 26, `Desconto -${formatBRL(penalty)}`, '#ff8075');
   }
 
-  if (!goalCelebrated && stats.cratesClosed >= CRATE_GOAL) {
+  if (!goalCelebrated && stats.totalRipeDelivered >= phase.requiredOranges) {
     goalCelebrated = true;
     SoundFX.goalReached();
-    showToast('★ Meta de 8 caixotes batida! Continue até as 17:00 para lucrar mais!', 4.0);
+    const unlockMsg = currentPhaseIdx < PHASES.length - 1
+      ? ` Fase ${PHASES[currentPhaseIdx + 1].id} garantida!`
+      : ' Desafio final concluído!';
+    showToast(`★ Requisito de ${phase.requiredOranges} laranjas atingido!${unlockMsg}`, 4.2);
   }
 }
 
@@ -857,10 +1045,10 @@ function updateEffects(dt) {
 // =========================================================================
 // PONTUAÇÃO DO TURNO, RECORDE DA SESSÃO E RELATÓRIO DO DIA
 // =========================================================================
-function computeGrade(net, crates) {
-  if (crates >= CRATE_GOAL + 2 || net >= 180) return { letter: 'S', cls: 'grade-s' };
-  if (crates >= CRATE_GOAL) return { letter: 'A', cls: '' };
-  if (crates >= Math.ceil(CRATE_GOAL * 0.6)) return { letter: 'B', cls: 'grade-b' };
+function computeGrade(net, crates, goal) {
+  if (crates >= goal + 2 || net >= goal * 22) return { letter: 'S', cls: 'grade-s' };
+  if (crates >= goal) return { letter: 'A', cls: '' };
+  if (crates >= Math.ceil(goal * 0.6)) return { letter: 'B', cls: 'grade-b' };
   return { letter: 'C', cls: 'grade-c' };
 }
 
@@ -869,29 +1057,41 @@ function finishShift() {
   SoundFX.shiftBell(true);
   updateHUD();
 
+  const phase = getPhase();
   const net = Math.max(0, stats.grossEarnings - stats.totalPenalties);
   const totalBad = stats.greenDiscarded + stats.rottenDiscarded;
-  const grade = computeGrade(net, stats.cratesClosed);
+  const passedPhase = stats.totalRipeDelivered >= phase.requiredOranges;
+  const grade = computeGrade(net, stats.cratesClosed, phase.goal);
 
-  // Atualiza recorde máximo da sessão
-  sessionRecord.shiftsPlayed += 1;
-  const isNewRecord = (sessionRecord.shiftsPlayed === 1 && (net > 0 || stats.cratesClosed > 0)) ||
-    net > sessionRecord.bestNet ||
-    (net === sessionRecord.bestNet && stats.cratesClosed > sessionRecord.bestCrates);
+  // Desbloqueia a próxima fase se cumpriu o requisito de laranjas maduras
+  let justUnlockedNext = false;
+  if (passedPhase && currentPhaseIdx + 1 > highestUnlockedIdx && currentPhaseIdx < PHASES.length - 1) {
+    highestUnlockedIdx = currentPhaseIdx + 1;
+    saveUnlockedPhaseIdx();
+    justUnlockedNext = true;
+  }
+  refreshPhaseSelector();
+
+  // Atualiza recorde máximo da sessão para esta fase
+  const rec = getPhaseRecord(phase.id);
+  rec.shiftsPlayed += 1;
+  const isNewRecord = (rec.shiftsPlayed === 1 && (net > 0 || stats.cratesClosed > 0)) ||
+    net > rec.bestNet ||
+    (net === rec.bestNet && stats.cratesClosed > rec.bestCrates);
 
   if (isNewRecord) {
-    sessionRecord.bestNet = net;
-    sessionRecord.bestCrates = stats.cratesClosed;
+    rec.bestNet = net;
+    rec.bestCrates = stats.cratesClosed;
   }
-  saveSessionRecord();
+  saveSessionRecords();
 
   // --- Preenche Etapa 1: Tela de Pontuação & Recorde ---
   const scoreBadge = document.getElementById('score-badge');
-  if (stats.cratesClosed >= CRATE_GOAL) {
-    scoreBadge.textContent = '★ Meta Batida! Excelente Turno ★';
+  if (passedPhase) {
+    scoreBadge.textContent = `★ ${phase.name} • Aprovado! ★`;
     scoreBadge.className = 'report-badge win';
   } else {
-    scoreBadge.textContent = 'Fim de Turno — 17:00';
+    scoreBadge.textContent = `${phase.name} • Requisito não atingido`;
     scoreBadge.className = 'report-badge done';
   }
 
@@ -901,39 +1101,75 @@ function finishShift() {
 
   document.getElementById('score-net').textContent = formatBRL(net);
   document.getElementById('score-crates-line').textContent =
-    `${stats.cratesClosed}/${CRATE_GOAL} caixotes fechados • ${stats.totalRipeDelivered} maduras`;
+    `${stats.totalRipeDelivered}/${phase.requiredOranges} laranjas maduras • ${stats.cratesClosed}/${phase.goal} caixotes`;
+
+  const reqBanner = document.getElementById('score-req-banner');
+  const hasNext = currentPhaseIdx < PHASES.length - 1;
+  if (passedPhase) {
+    reqBanner.className = 'req-banner pass';
+    if (justUnlockedNext) {
+      reqBanner.textContent = `✔ Requisito atingido (${stats.totalRipeDelivered}/${phase.requiredOranges} lar.) — Fase ${PHASES[currentPhaseIdx + 1].id} DESBLOQUEADA!`;
+    } else if (hasNext) {
+      reqBanner.textContent = `✔ Requisito atingido (${stats.totalRipeDelivered}/${phase.requiredOranges} lar.) — Próxima fase liberada!`;
+    } else {
+      reqBanner.textContent = `✔ Requisito final atingido (${stats.totalRipeDelivered}/${phase.requiredOranges} lar.) — Pomar dominado!`;
+    }
+  } else {
+    const missing = Math.max(0, phase.requiredOranges - stats.totalRipeDelivered);
+    reqBanner.className = 'req-banner fail';
+    reqBanner.textContent = hasNext
+      ? `✖ Faltaram ${missing} laranjas maduras para liberar a Fase ${PHASES[currentPhaseIdx + 1].id}`
+      : `✖ Faltaram ${missing} laranjas maduras para bater o requisito da Fase 3`;
+  }
 
   const recordCard = document.getElementById('record-card');
   const newRecordPill = document.getElementById('new-record-pill');
   recordCard.classList.toggle('is-new', isNewRecord);
   newRecordPill.classList.toggle('hidden', !isNewRecord);
 
-  document.getElementById('session-best-money').textContent = formatBRL(sessionRecord.bestNet);
+  document.getElementById('session-best-money').textContent = formatBRL(rec.bestNet);
   document.getElementById('session-best-detail').textContent =
-    `Melhor marca: ${sessionRecord.bestCrates} caixote${sessionRecord.bestCrates === 1 ? '' : 's'} • Turno #${sessionRecord.shiftsPlayed} da sessão`;
+    `Melhor na Fase ${phase.id}: ${rec.bestCrates} caixote${rec.bestCrates === 1 ? '' : 's'} • Turno #${rec.shiftsPlayed} da sessão`;
 
   // --- Preenche Etapa 2: Relatório Final Detalhado ---
   const badge = document.getElementById('report-badge');
-  if (stats.cratesClosed >= CRATE_GOAL) {
-    badge.textContent = '★ Meta Batida! Excelente Colheita ★';
+  if (passedPhase) {
+    badge.textContent = `★ ${phase.shortLabel} • Requisito Cumprido! ★`;
     badge.className = 'report-badge win';
   } else {
-    badge.textContent = 'Turno Encerrado — 17:00';
+    badge.textContent = `${phase.name} — 17:00`;
     badge.className = 'report-badge done';
   }
 
+  document.getElementById('rep-crates-label').textContent = `Caixotes entregues (meta: ${phase.goal})`;
   document.getElementById('rep-crates').textContent =
-    `${stats.cratesClosed}/${CRATE_GOAL}` + (stats.ripePool > 0 ? ` (+${stats.ripePool}/12 avulsas)` : '');
-  document.getElementById('rep-ripe').textContent = `${stats.totalRipeDelivered}`;
+    `${stats.cratesClosed}/${phase.goal}` + (stats.ripePool > 0 ? ` (+${stats.ripePool}/12 avulsas)` : '');
+  document.getElementById('rep-ripe-label').textContent = `Laranjas maduras entregues (req: ${phase.requiredOranges})`;
+  document.getElementById('rep-ripe').textContent = `${stats.totalRipeDelivered}/${phase.requiredOranges}`;
   document.getElementById('rep-bad').textContent =
     `${totalBad} (${stats.greenDiscarded} verdes, ${stats.rottenDiscarded} caídas)`;
-  document.getElementById('rep-rest').textContent = formatRestTime(stats.restSeconds);
+  document.getElementById('rep-rest').textContent = phase.hasShadeWater
+    ? formatRestTime(stats.restSeconds)
+    : 'Indisponível (Fase 1)';
   document.getElementById('rep-tired').textContent = formatRestTime(stats.highFatigueSeconds);
   document.getElementById('rep-gross').textContent = formatBRL(stats.grossEarnings);
   document.getElementById('rep-penalty').textContent = `-${formatBRL(stats.totalPenalties)}`;
   document.getElementById('rep-net').textContent = formatBRL(net);
   document.getElementById('rep-session-best').textContent =
-    `${formatBRL(sessionRecord.bestNet)} (${sessionRecord.bestCrates} cx)`;
+    `${formatBRL(rec.bestNet)} (${rec.bestCrates} cx)`;
+
+  // Botão "Próxima Fase" só libera quando a próxima fase está desbloqueada
+  nextPhaseBtn.classList.toggle('hidden', !hasNext);
+  if (hasNext) {
+    const nextUnlocked = currentPhaseIdx + 1 <= highestUnlockedIdx;
+    nextPhaseBtn.disabled = !nextUnlocked;
+    if (nextUnlocked) {
+      nextPhaseBtn.textContent = `Ir para Fase ${PHASES[currentPhaseIdx + 1].id} →`;
+    } else {
+      const missing = Math.max(0, phase.requiredOranges - stats.totalRipeDelivered);
+      nextPhaseBtn.textContent = `🔒 Faltam ${missing} lar. (Fase ${PHASES[currentPhaseIdx + 1].id})`;
+    }
+  }
 
   // Gráfico de distribuição do tempo
   const restPct = clamp((stats.restSeconds / SHIFT_REAL_SECONDS) * 100, 0, 100);
@@ -944,21 +1180,25 @@ function finishShift() {
   document.getElementById('bar-rest').style.width = `${restPct.toFixed(1)}%`;
 
   const insightEl = document.getElementById('rep-insight');
-  if (stats.highFatigueSeconds > 35) {
+  if (!phase.hasShadeWater) {
     insightEl.textContent =
-      'Você trabalhou muito tempo exausto (>75%): a colheita ficou mais lenta e os descartes pesaram no bolso. Pausas curtas na água custam alguns segundos, mas rendem mais no fim do turno!';
-  } else if (stats.restSeconds >= 8 && stats.cratesClosed >= CRATE_GOAL) {
+      'Na Fase 1 não há sombra nem água: o calor contínuo derruba o rendimento e aumenta os riscos de descarte. Avance para a Fase 2 para ver a diferença das condições básicas!';
+  } else if (phase.hasCart) {
     insightEl.textContent =
-      'Equilíbrio exemplar! Mesmo pausando na sombra (tempo sem colher), o descanso sustentou sua velocidade e precisão para bater a meta do dia.';
-  } else if (stats.restSeconds < 4) {
+      stats.cratesClosed >= phase.goal
+        ? 'Excelente gestão na Fase 3! O carrinho (24 laranjas) combinado com pausas na água permitiu vencer a meta mais exigente do pomar.'
+        : 'Na Fase 3 a exigência sobe para 12 caixotes: use o carrinho de mão para acumular até 2 balaios perto das árvores e leve tudo de uma vez!';
+  } else if (stats.highFatigueSeconds > 35) {
     insightEl.textContent =
-      'Quase não pausou na sombra. Sob sol forte e carga pesada, gerenciar pausas rápidas de hidratação evita a queda brusca de desempenho.';
+      'Você trabalhou muito tempo exausto (>75%): a colheita ficou lenta e os descartes pesaram no bolso. Pausas curtas na água rendem mais no fim do turno!';
+  } else if (stats.restSeconds >= 8 && stats.cratesClosed >= phase.goal) {
+    insightEl.textContent =
+      'Equilíbrio exemplar! Mesmo pausando na sombra (tempo sem colher), o descanso sustentou sua velocidade e precisão para bater a meta da Fase 2.';
   } else {
     insightEl.textContent =
       'Descansar consome tempo remunerado por produção, mas é essencial para manter o ritmo, evitar erros de colheita e sustentar a jornada inteira.';
   }
 
-  // Abre primeiro a Tela de Pontuação; o jogador clica para ver o Relatório Final
   endOverlay.classList.add('hidden');
   scoreOverlay.classList.remove('hidden');
 }
@@ -967,6 +1207,10 @@ function finishShift() {
 // ATUALIZAÇÃO DO HUD
 // =========================================================================
 function updateHUD() {
+  const phase = getPhase();
+  hudPhase.textContent = phase.shortLabel;
+  footerGoal.textContent = `${phase.shortLabel} • Requisito: ${phase.requiredOranges} laranjas (${phase.goal} cx) • 07:00 – 17:00`;
+
   const totalGameMinutes = (SHIFT_END_HOUR - SHIFT_START_HOUR) * 60;
   const currentMin = Math.floor((elapsed / SHIFT_REAL_SECONDS) * totalGameMinutes);
   const hh = SHIFT_START_HOUR + Math.floor(currentMin / 60);
@@ -988,8 +1232,8 @@ function updateHUD() {
     hudWeatherBadge.textContent = 'Manhã';
   }
 
-  hudCrates.innerHTML = `${stats.cratesClosed}/${CRATE_GOAL} <span class="hud-sub">(${stats.ripePool}/12)</span>`;
-  hudCrates.classList.toggle('goal-done', stats.cratesClosed >= CRATE_GOAL);
+  hudCrates.innerHTML = `${stats.cratesClosed}/${phase.goal} <span class="hud-sub">(${stats.totalRipeDelivered}/${phase.requiredOranges} lar.)</span>`;
+  hudCrates.classList.toggle('goal-done', stats.totalRipeDelivered >= phase.requiredOranges);
 
   const bCount = player.basket.length;
   hudBasketText.textContent = `${bCount}/${BASKET_MAX}`;
@@ -1005,6 +1249,11 @@ function updateHUD() {
 
   hudLadder.textContent = ladder.carried ? 'Na mão' : 'No pomar';
   hudLadder.style.color = ladder.carried ? '#ffd166' : '#cbbba0';
+
+  if (phase.hasCart) {
+    hudCart.textContent = `${cart.items.length}/${CART_MAX}` + (cart.pushing ? ' •' : '');
+    hudCart.style.color = cart.items.length >= CART_MAX ? '#ff9f43' : (cart.pushing ? '#ffd166' : '#f8f0dc');
+  }
 
   const net = Math.max(0, stats.grossEarnings - stats.totalPenalties);
   hudMoney.textContent = formatBRL(net);
@@ -1042,11 +1291,18 @@ function render() {
   }
 
   // 4. Y-sorting de entidades
+  const phase = getPhase();
   const renderList = [
     { y: CRATE_STATION.y + 52, draw: () => drawCrateStation(ctx, stats) },
-    { y: SHADE_STATION.jugY + 10, draw: () => drawWaterStationProps(ctx, player.waterCooldown) },
     { y: player.y + 6, draw: () => drawPlayer(ctx, player, ladder, animTime) }
   ];
+  if (phase.hasShadeWater) {
+    renderList.push({ y: SHADE_STATION.jugY + 10, draw: () => drawWaterStationProps(ctx, player.waterCooldown) });
+  }
+  if (phase.hasCart) {
+    const nearCart = !cart.pushing && dist(player.x, player.y, cart.x, cart.y) <= 36;
+    renderList.push({ y: cart.y + 6, draw: () => drawCart(ctx, cart, nearCart) });
+  }
   const breezeActive = breezeTimer > 0;
   for (const t of trees) {
     renderList.push({ y: t.y + 6, draw: () => drawOrangeTree(ctx, t, animTime, breezeActive, player) });
@@ -1054,8 +1310,10 @@ function render() {
   renderList.sort((a, b) => a.y - b.y);
   for (const item of renderList) item.draw();
 
-  // 5. Toldo da sombra (acima do jogador)
-  drawShadeAwning(ctx);
+  // 5. Toldo da sombra (apenas nas Fases 2 e 3)
+  if (phase.hasShadeWater) {
+    drawShadeAwning(ctx);
+  }
 
   // 6. Frutas voando em arco e partículas
   drawFlyingFruits(ctx, flyingFruits);
@@ -1090,11 +1348,15 @@ function render() {
 }
 
 function drawStatusBadge() {
+  const phase = getPhase();
   let tag = '';
   let color = '';
-  if (isInShade(player.x, player.y) && player.fatigue > 4) {
+  if (isInShade(player.x, player.y, phase.hasShadeWater) && player.fatigue > 4) {
     tag = 'Sombra: recuperando...';
     color = '#7ee8fa';
+  } else if (cart.pushing) {
+    tag = `Empurrando carrinho (${cart.items.length}/${CART_MAX}) • [R] Soltar`;
+    color = '#ffd166';
   } else if (ladder.carried && player.basket.length >= 8) {
     tag = 'Sobrecarga (Balaio + Escada)';
     color = '#ff9f43';
@@ -1117,12 +1379,15 @@ function drawContextPrompt() {
   let label = '';
   let accent = '#ffd166';
 
+  const phase = getPhase();
   if (near.type === 'crates') {
-    if (player.basket.length > 0) {
-      label = `[E] Descarregar (${player.basket.length})`;
+    const cartNear = phase.hasCart && (cart.pushing || dist(cart.x, cart.y, CRATE_STATION.interactX, CRATE_STATION.interactY) <= 68);
+    const totalToDrop = player.basket.length + (cartNear ? cart.items.length : 0);
+    if (totalToDrop > 0) {
+      label = `[E] Descarregar (${totalToDrop})`;
       accent = '#9be564';
     } else {
-      label = 'Caixotes (Balaio vazio)';
+      label = 'Caixotes (Sem carga)';
       accent = '#d8ccb8';
     }
   } else if (near.type === 'water') {
@@ -1132,6 +1397,14 @@ function drawContextPrompt() {
     } else {
       label = '[E] Beber Água';
       accent = '#7ee8fa';
+    }
+  } else if (near.type === 'cart') {
+    if (player.basket.length > 0 && cart.items.length < CART_MAX) {
+      label = `[E] Colocar no Carrinho (${cart.items.length}/${CART_MAX}) • [R] Empurrar`;
+      accent = '#9be564';
+    } else {
+      label = `[E] ou [R] Empurrar Carrinho (${cart.items.length}/${CART_MAX})`;
+      accent = '#ffd166';
     }
   } else if (near.type === 'ladder') {
     label = '[E] Pegar Escada';
@@ -1199,6 +1472,7 @@ function drawFloatTexts() {
 // =========================================================================
 // LOOP
 // =========================================================================
+refreshPhaseSelector();
 initShift();
 let lastTs = performance.now();
 function loop(ts) {

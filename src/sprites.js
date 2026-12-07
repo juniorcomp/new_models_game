@@ -3,7 +3,7 @@
 // =========================================================================
 
 import {
-  W, H, CANOPY_SLOTS, ORANGES_PER_CRATE, SHADE_STATION, WATER_DRINK_TIME
+  W, H, CANOPY_SLOTS, ORANGES_PER_CRATE, CART_MAX, SHADE_STATION, WATER_DRINK_TIME
 } from './config.js';
 import { clamp } from './world.js';
 
@@ -648,6 +648,87 @@ function drawBasket(ctx, bx, by, basket) {
         ctx.fillRect(fx, fy, 1, 1);
       }
     }
+  }
+}
+
+// ----- Carrinho de Mão / Carriola de Madeira (Fase 3 — até 24 laranjas) -----
+export function drawCart(ctx, cart, highlight) {
+  const x = Math.round(cart.x);
+  const y = Math.round(cart.y);
+  const facingLeft = cart.dir === 'left';
+
+  // Sombra no chão
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 6, 15, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Alças de madeira (do lado de quem empurra)
+  const handleX = facingLeft ? x + 10 : x - 16;
+  ctx.fillStyle = '#241509';
+  ctx.fillRect(handleX, y - 5, 6, 2);
+  ctx.fillRect(handleX, y + 1, 6, 2);
+  ctx.fillStyle = '#c48d52';
+  ctx.fillRect(handleX + 1, y - 4, 4, 1);
+  ctx.fillRect(handleX + 1, y + 2, 4, 1);
+
+  // Roda frontal (lado oposto às alças)
+  const wheelX = facingLeft ? x - 14 : x + 11;
+  ctx.fillStyle = '#141414';
+  ctx.fillRect(wheelX, y - 2, 4, 8);
+  ctx.fillStyle = '#6c757d';
+  ctx.fillRect(wheelX + 1, y, 2, 4);
+
+  // Perninhas de apoio
+  ctx.fillStyle = '#241509';
+  ctx.fillRect(x - 6, y + 4, 3, 4);
+  ctx.fillRect(x + 3, y + 4, 3, 4);
+
+  // Caçamba do carrinho de madeira (com destaque dourado se próximo)
+  ctx.fillStyle = highlight ? '#ffd166' : '#241509';
+  ctx.fillRect(x - 11, y - 10, 22, 15);
+  ctx.fillStyle = '#9e6835';
+  ctx.fillRect(x - 10, y - 9, 20, 13);
+  ctx.fillStyle = '#bd8348';
+  ctx.fillRect(x - 10, y - 9, 20, 3);
+  ctx.fillStyle = '#754920';
+  ctx.fillRect(x - 10, y - 3, 20, 1);
+  ctx.fillRect(x - 10, y + 1, 20, 1);
+
+  // Laranjas empilhadas dentro do carrinho (até 24)
+  const count = cart.items.length;
+  if (count > 0) {
+    const layers = count >= 18 ? 3 : count >= 9 ? 2 : 1;
+    const perRow = 5;
+    let idx = Math.max(0, count - layers * perRow);
+    for (let layer = 0; layer < layers; layer++) {
+      const cols = layer === 2 ? 3 : perRow;
+      for (let col = 0; col < cols; col++) {
+        if (idx >= count) break;
+        const kind = cart.items[idx++];
+        const fx = x - 8 + col * 3.5 + (layer === 2 ? 3 : 0);
+        const fy = y - 8 - layer * 2.5;
+        ctx.fillStyle = '#5e2400';
+        ctx.fillRect(Math.round(fx) - 1, Math.round(fy) - 1, 5, 5);
+        ctx.fillStyle = kind === 'ripe' ? '#ff8c1a' : (kind === 'green' ? '#84d444' : '#7d4a1e');
+        ctx.fillRect(Math.round(fx), Math.round(fy), 3, 3);
+        if (kind === 'ripe') {
+          ctx.fillStyle = '#ffd166';
+          ctx.fillRect(Math.round(fx), Math.round(fy), 1, 1);
+        }
+      }
+    }
+  }
+
+  // Mini contador flutuante quando tem carga no carrinho
+  if (count > 0) {
+    ctx.font = 'bold 7px monospace';
+    ctx.textAlign = 'center';
+    const label = `${count}/${CART_MAX}`;
+    ctx.fillStyle = '#17110b';
+    ctx.fillText(label, x + 1, y - 16);
+    ctx.fillStyle = count >= CART_MAX ? '#ff9f43' : '#ffd166';
+    ctx.fillText(label, x, y - 17);
   }
 }
 
